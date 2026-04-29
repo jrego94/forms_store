@@ -6,12 +6,15 @@ import '../models/submission_issue_model.dart';
 import '../services/email_launcher_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/submission_storage_service.dart';
+import '../controllers/email_sender_controller.dart';
+import '../models/email_sender_account_model.dart';
 
 class FormController {
   final LocalStorageService _localStorageService = LocalStorageService();
   final SubmissionStorageService _submissionStorageService =
       SubmissionStorageService();
   final EmailLauncherService _emailLauncherService = EmailLauncherService();
+  final EmailSenderController _emailSenderController = EmailSenderController();
 
   Future<SettingsModel> getSavedEmails() async {
     return _localStorageService.getEmails();
@@ -23,8 +26,11 @@ class FormController {
         FormSectionModel(
           title: 'Parque de estacionamento',
           questions: [
-            FormQuestionModel(title: 'Limpeza'),
-            FormQuestionModel(title: 'Iluminação'),
+            FormQuestionModel(title: 'Limpeza (lixo e ervas - papeleiras)'),
+            FormQuestionModel(title: 'ECOSPOT - Limpeza e funcionamento'),
+            FormQuestionModel(title: 'Apresentação sombreadores/equipamentos'),
+            FormQuestionModel(title: 'Iluminação reclames/mupis'),
+            FormQuestionModel(title: 'Iluminação (Sombreadores/parque)'),
           ],
         ),
         FormSectionModel(
@@ -34,6 +40,7 @@ class FormController {
             FormQuestionModel(title: 'Carrinhos de compras'),
             FormQuestionModel(title: 'Iluminação loja'),
             FormQuestionModel(title: 'Iluminação frutas'),
+            FormQuestionModel(title: 'Cacifos de clientes'),
             FormQuestionModel(title: 'Avaliar ambiente térmico'),
           ],
         ),
@@ -52,40 +59,48 @@ class FormController {
           title: 'Caixas',
           questions: [
             FormQuestionModel(title: 'Identificar polivalências de caixa'),
+            FormQuestionModel(title: 'Self-checkout "regra"'),
           ],
         ),
         FormSectionModel(
           title: 'Frescos',
           questions: [
-            FormQuestionModel(title: 'Auditoria qualidade frutas'),
-            FormQuestionModel(title: 'Avaliar nível de enchimento frescos'),
+            FormQuestionModel(title: 'Avaliação qualidade fruta'),
+            FormQuestionModel(title: 'Avaliar nivel enchimento frescos'),
+            FormQuestionModel(
+                title: 'Garantir consumiveis cliente (frutas, padaria)'),
+            FormQuestionModel(title: 'Pão - Qualidade cozedura'),
           ],
         ),
         FormSectionModel(
           title: 'Alimentar',
           questions: [
             FormQuestionModel(title: 'Avaliar nível enchimento alimentar'),
-            FormQuestionModel(title: 'Implementação sinalética apenas'),
+            FormQuestionModel(title: 'Implementação sinalética promocional'),
           ],
         ),
         FormSectionModel(
           title: 'Áreas sociais',
           questions: [
             FormQuestionModel(title: 'Transforma-te'),
-            FormQuestionModel(title: 'Organização escritórios/áreas sociais'),
+            FormQuestionModel(
+                title: 'Organização escritórios/Areas sociais/balnearios'),
           ],
         ),
         FormSectionModel(
-          title: 'Outros',
+          title: 'Areas tecnicas/retaguarda',
           questions: [
-            FormQuestionModel(title: 'Verificar saídas de emergência'),
-            FormQuestionModel(title: 'Arrumação e limpeza armazém e cais'),
+            FormQuestionModel(title: 'Salas limpas e desobstruidas'),
+            FormQuestionModel(title: 'Verificar saidas emergência'),
+            FormQuestionModel(title: 'Alarmes equipamentos'),
+            FormQuestionModel(title: 'Arrumação e limpeza Armazem/cais')
           ],
         ),
         FormSectionModel(
           title: 'Fecho',
           questions: [
-            FormQuestionModel(title: 'Realizar checklist energia'),
+            FormQuestionModel(
+                title: 'Verificação realização checklist energia'),
           ],
         ),
       ],
@@ -222,7 +237,7 @@ class FormController {
     final month = submission.submittedAt.month.toString().padLeft(2, '0');
     final year = submission.submittedAt.year.toString();
 
-    return 'Checklist diária - $day/$month/$year';
+    return 'Checklist diaria - $day/$month/$year';
   }
 
   String buildDailyEmailBody(FormSubmissionModel submission) {
@@ -284,5 +299,30 @@ class FormController {
     final eYear = nextFriday.year.toString();
 
     return '$sDay/$sMonth/$sYear|$eDay/$eMonth/$eYear';
+  }
+
+  Future<void> sendOrOpenDailyEmail(FormSubmissionModel submission) async {
+    final settings = await getSavedEmails();
+    final senderAccount = await _emailSenderController.loadSenderAccount();
+    final subject = buildDailyEmailSubject(submission);
+    final body = buildDailyEmailBody(submission);
+
+    if (senderAccount.provider == EmailProvider.google &&
+        senderAccount.isConnected &&
+        senderAccount.mode == 'oauth') {
+      await _emailSenderController.sendWithGoogle(
+        to: settings.email1,
+        cc: settings.email2.trim().isEmpty ? null : settings.email2,
+        subject: subject,
+        body: body,
+      );
+      return;
+    }
+
+    await _emailLauncherService.openEmail(
+      to: settings.email1,
+      subject: subject,
+      body: body,
+    );
   }
 }

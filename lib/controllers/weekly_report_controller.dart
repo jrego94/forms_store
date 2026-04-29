@@ -5,6 +5,8 @@ import '../services/email_launcher_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/submission_storage_service.dart';
 import '../services/weekly_report_storage_service.dart';
+import '../controllers/email_sender_controller.dart';
+import '../models/email_sender_account_model.dart';
 
 class WeeklyReportController {
   final SubmissionStorageService _submissionStorageService =
@@ -13,6 +15,7 @@ class WeeklyReportController {
       WeeklyReportStorageService();
   final LocalStorageService _localStorageService = LocalStorageService();
   final EmailLauncherService _emailLauncherService = EmailLauncherService();
+  final EmailSenderController _emailSenderController = EmailSenderController();
 
   Future<SettingsModel> getSavedEmails() async {
     return _localStorageService.getEmails();
@@ -157,6 +160,10 @@ class WeeklyReportController {
         return 'Pendente de envio';
       case WeeklyReportStatus.prepared:
         return 'Preparado';
+      case WeeklyReportStatus.sent:
+        return 'Enviado';
+      case WeeklyReportStatus.failed:
+        return 'Falhou';
     }
   }
 
@@ -176,7 +183,7 @@ class WeeklyReportController {
   String buildWeeklyEmailSubject(WeeklyReportModel report) {
     final displayEnd = report.endDate.subtract(const Duration(days: 1));
 
-    return 'Resumo semanal de formulários - '
+    return 'Resumo semanal de formularios - '
         '${formatDate(report.startDate)} a ${formatDate(displayEnd)}';
   }
 
@@ -214,21 +221,36 @@ class WeeklyReportController {
     return buffer.toString().trim();
   }
 
-  Future<void> openWeeklyEmail(WeeklyReportModel report) async {
+  Future<void> sendOrOpenWeeklyEmail(WeeklyReportModel report) async {
     final submissions = await getSubmissionsForWeek(
       startDate: report.startDate,
       endDate: report.endDate,
     );
 
     final settings = await getSavedEmails();
+    final senderAccount = await _emailSenderController.loadSenderAccount();
+
+    final subject = buildWeeklyEmailSubject(report);
+    final body = buildWeeklyEmailBody(
+      report: report,
+      submissions: submissions,
+    );
+
+    if (senderAccount.provider == EmailProvider.google &&
+        senderAccount.isConnected &&
+        senderAccount.mode == 'oauth') {
+      await _emailSenderController.sendWithGoogle(
+        to: settings.email2,
+        subject: subject,
+        body: body,
+      );
+      return;
+    }
 
     await _emailLauncherService.openEmail(
       to: settings.email2,
-      subject: buildWeeklyEmailSubject(report),
-      body: buildWeeklyEmailBody(
-        report: report,
-        submissions: submissions,
-      ),
+      subject: subject,
+      body: body,
     );
   }
 
@@ -236,5 +258,67 @@ class WeeklyReportController {
     await _weeklyReportStorageService.saveOrUpdateWeeklyReport(
       report.copyWith(status: WeeklyReportStatus.prepared),
     );
+  }
+
+  Future<void> markWeeklyReportAsSent(WeeklyReportModel report) async {
+    await _weeklyReportStorageService.saveOrUpdateWeeklyReport(
+      report.copyWith(
+        status: WeeklyReportStatus.sent,
+        sentAt: DateTime.now(),
+        clearLastError: true,
+      ),
+    );
+  }
+
+  Future<void> markWeeklyReportAsFailed(
+    WeeklyReportModel report,
+    String error,
+  ) async {
+    await _weeklyReportStorageService.saveOrUpdateWeeklyReport(
+      report.copyWith(
+        status: WeeklyReportStatus.failed,
+        lastError: error,
+        clearSentAt: true,
+      ),
+    );
+  }
+
+  Future<void> markWeeklyReportAsPending(WeeklyReportModel report) async {
+    await _weeklyReportStorageService.saveOrUpdateWeeklyReport(
+      report.copyWith(
+        status: WeeklyReportStatus.pending,
+        clearLastError: true,
+        clearSentAt: true,
+      ),
+    );
+  }
+
+  Future<bool> trySendLastClosedWeeklyReportAutomatically() async {
+    final report = await getLastClosedWeekReport();
+
+    if (report == null) {
+      return false;
+    }
+
+    if (report.status == WeeklyReportStatus.sent) {
+      return false;
+    }
+
+    final senderAccount = await _emailSenderController.loadSenderAccount();
+
+    if (senderAccount.provider != EmailProvider.google ||
+        !senderAccount.isConnected ||
+        senderAccount.mode != 'oauth') {
+      return false;
+    }
+
+    try {
+      await sendOrOpenWeeklyEmail(report);
+      await markWeeklyReportAsSent(report);
+      return true;
+    } catch (e) {
+      await markWeeklyReportAsFailed(report, e.toString());
+      return false;
+    }
   }
 }
